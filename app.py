@@ -36,6 +36,38 @@ def load_css(path):
 
 load_css("./styles/style.css")
 
+# ── 실행 기록: 돌려본 사진과 출력 문구를 demo_samples/runs/ 아래에 남긴다 ──────────
+RUNS_DIR = os.path.join("demo_samples", "runs")
+
+
+def save_run(name, image_bytes, heatmap_png, prob, text=None, run_dir=None):
+    """사진·히트맵·결과 문구를 실행 1건당 폴더 하나에 저장한다.
+    해설이 나중에 끝나면 같은 폴더의 result.txt를 다시 쓴다."""
+    import re
+    from datetime import datetime
+    if run_dir is None:
+        stem = re.sub(r'[\\/:*?"<>|\s]+', "_", os.path.splitext(name)[0])[:40] or "image"
+        run_dir = os.path.join(RUNS_DIR, f"{datetime.now():%Y%m%d_%H%M%S}_{stem}")
+        os.makedirs(run_dir, exist_ok=True)
+        ext = os.path.splitext(name)[1].lower() or ".jpg"
+        with open(os.path.join(run_dir, f"input{ext}"), "wb") as f:
+            f.write(image_bytes)
+        with open(os.path.join(run_dir, "heatmap.png"), "wb") as f:
+            f.write(heatmap_png)
+    is_ai = prob < 0.5
+    lines = [
+        f"파일: {name}",
+        f"판정: {'AI 생성' if is_ai else '실제 사진'}",
+        f"확신도: {(1 - prob if is_ai else prob):.1%}",
+        f"실제 사진일 확률(score): {prob:.4f} / 기준 0.50",
+        "",
+        "[VLM 해설]",
+        text if text else "(해설 없음)",
+    ]
+    with open(os.path.join(run_dir, "result.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return run_dir
+
 mobilevit_model = load_mobilevit_model()
 
 # ── VLM 서버 주소 (Colab 터널 주소는 켤 때마다 바뀌므로 화면에서 바꿀 수 있게 둔다) ──
@@ -83,8 +115,15 @@ if user_image is not None:
                 img_buffer = io.BytesIO()
                 heatmap_img.save(img_buffer, format="PNG")
                 heatmap_b64 = base64.b64encode(img_buffer.getvalue()).decode()
+                try:
+                    run_dir = save_run(user_image.name, image_bytes, img_buffer.getvalue(), prob_val)
+                except OSError as e:
+                    run_dir = None
+                    print(f"[run] 기록 저장 실패: {e}", file=sys.stderr)
 
                 st.session_state.update({
+                    "run_dir": run_dir,
+                    "run_name": user_image.name,
                     "file_key": file_key,
                     "prob": prob_val,
                     "image_b64": image_b64,
@@ -137,6 +176,8 @@ if user_image is not None:
               <p class="result-meta">score {prob:.4f} &nbsp;/&nbsp; threshold 0.50</p>
             </div>
             """, unsafe_allow_html=True)
+            if st.session_state.get("run_dir"):
+                st.caption(f"기록 저장: {st.session_state['run_dir']}")
 
         # ── Deep Analysis Report (하단 상세 리포트) ──────────────────────────────
         with st.expander("🔬 Deep Analysis Report", expanded=True):
@@ -170,6 +211,9 @@ if user_image is not None:
                             text = st.write_stream(vlm_client.stream(
                                 st.session_state["vlm_dir"], st.session_state["vlm_meta"], vlm_url))
                             st.session_state["vlm_text"] = text
+                            if st.session_state.get("run_dir"):
+                                save_run(st.session_state["run_name"], None, None, prob,
+                                         text, st.session_state["run_dir"])
                         except Exception as e:
                             st.error(f"VLM 호출 실패: {e}")
 

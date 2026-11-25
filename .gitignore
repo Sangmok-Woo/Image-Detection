@@ -35,3 +35,6 @@ distill/src/predict_out/
 
 # Colab 터널 주소 (켤 때마다 바뀐다)
 vlm_url.txt
+
+# 앱 실행 기록 (사진·히트맵·결과 문구)
+/demo_samples/runs/
