@@ -6,6 +6,10 @@
 
 MobileViT v2가 판정하고, 직접 증류한 Qwen2-VL이 이유를 씁니다.
 
+2026 졸업 프로젝트 · **XAI를 결합한 생성형 이미지 위변조 탐지 시스템 고도화**
+
+📄 [최종 보고서 (PDF)](docs/final_report.pdf)
+
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![TensorFlow](https://img.shields.io/badge/TensorFlow-2.15-FF6F00?logo=tensorflow&logoColor=white)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C?logo=pytorch&logoColor=white)
@@ -31,6 +35,12 @@ MobileViT v2가 판정하고, 직접 증류한 Qwen2-VL이 이유를 씁니다.
 1학기에는 3번을 상용 Claude API로 만들었습니다. 2학기에는 Claude가 쓴 해설 1,000건을 작은 모델에
 옮겨 담아(지식 증류) **외부 API 없이** 해설을 만들도록 바꿨습니다.
 
+| 단계 | 1학기 | 2학기 |
+|---|---|---|
+| ① 판별 | MobileViT v2 (CIFAKE 중심 학습) | MobileViT v2 (Tiny-GenImage 재학습) |
+| ② 시각적 근거 | Grad-CAM 히트맵 | Grad-CAM 히트맵 + 최고 활성 영역 확대 크롭 |
+| ③ 자연어 해설 | Claude API (상용 LLM) | 자체 학습 VLM (Qwen2-VL-2B + QLoRA) |
+
 ## 결과
 
 Tiny-GenImage에서 뽑은 평가 세트 100장(실제 50, 생성 50) 기준입니다.
@@ -38,10 +48,11 @@ Tiny-GenImage에서 뽑은 평가 세트 100장(실제 50, 생성 50) 기준입�
 | 모델 | 역할 | 판정 정확도 |
 |---|---|---|
 | Claude | 교사 | 85% |
-| **Qwen2-VL-2B + QLoRA** | **학생 (이 저장소의 모델)** | **78%** |
+| **Qwen2-VL-2B + QLoRA, B안** | **학생 — 언어 모델 + 프로젝터 LoRA** | **82%** |
+| **Qwen2-VL-2B + QLoRA, A안** | **학생 — 언어 모델 LoRA (앱 기본값)** | **78%** |
 | MobileViT v2 | 분류기 | 67% |
 
-학생은 분류기보다 11%p 높습니다. 교사를 그대로 베끼지 않고, 입력으로 함께 받는 분류기 판정을
+A안 학생은 분류기보다 11%p 높습니다. 교사를 그대로 베끼지 않고, 입력으로 함께 받는 분류기 판정을
 상황에 따라 따르거나 뒤집습니다. 분류기가 강한 ADM에서는 8장을 모두 맞혔고, 분류기가 50장 중 22장만
 맞힌 실제 사진에서는 43장을 맞혔습니다.
 
@@ -50,7 +61,14 @@ Tiny-GenImage에서 뽑은 평가 세트 100장(실제 50, 생성 50) 기준입�
 </div>
 
 덧붙여 Grad-CAM을 1,000장에 대해 검증한 결과, 히트맵이 판정 근거를 제대로 짚은 경우는 22.3%뿐이었고
-최고점이 이미지 모서리에 찍히는 비율이 우연의 2.6배였습니다. 자세한 수치는
+최고점이 이미지 모서리에 찍히는 비율이 우연의 2.6배였습니다.
+
+B안은 비전 인코더의 출력을 언어 모델 토큰으로 바꾸는 프로젝터(`visual.merger`)에도 LoRA를 붙여
+학습 파라미터를 1.5%만 늘렸습니다. 다만 예측이 AI 쪽으로 쏠렸고(실제 사진 정답 43→37), A안과의 차이는
+McNemar p≈0.52로 통계적으로 유의하지 않습니다. 또 이미지 10장으로 해설 품질을 따로 채점해 보니, 판정을
+맞힌 경우에도 학생 해설에는 답변당 평균 4건가량 근거 없는 주장이 남아 있었습니다.
+
+자세한 수치는 [최종 보고서](docs/final_report.pdf)와
 [distill/src/docs/REPORT.md](distill/src/docs/REPORT.md)에 있습니다.
 
 ## 어떻게 동작하는가
@@ -151,6 +169,11 @@ app.py                     Streamlit 앱
 vlm_client.py              전처리(384 표준화, Grad-CAM, 크롭)와 추론 서버 호출
 model_utils.py             MobileViT 모델 로드
 run.cmd                    추론 서버와 앱을 함께 띄우는 실행 스크립트
+docs/final_report.pdf      최종 보고서
+analysis_utils.py          (1학기) Claude API 해설 모듈 — 현재 앱에서는 쓰지 않음
+evaluate.py, results/      (1학기) CIFAKE test 세트 평가 스크립트와 결과
+data_cleaning/, datasets/  (1학기) CIFAKE 데이터 정제 노트북과 폴더 구조 안내
+styles/                    앱 CSS·아이콘
 distill/
   models/                  ← 모델은 전부 여기
     mobilevit2/            MobileViT v2 분류기 가중치(LFS)와 학습 코드
@@ -184,8 +207,11 @@ venv-train\Scripts\python distill\src\train_qlora.py --data distill\src\dataset 
 
 ## 한계
 
-- **학생의 설명은 아직 서툽니다.** 판정은 78% 맞히지만, 2B 규모라 이미지에 없는 요소나 존재하지 않는
+- **학생의 설명은 아직 서툽니다.** 판정은 78~82% 맞히지만, 2B 규모라 이미지에 없는 요소나 존재하지 않는
   단어를 지어내는 경우가 있습니다. 해설 본문은 참고용으로 봐야 합니다.
+- **B안의 82%는 A안보다 낫다고 단정할 수 없습니다.** 예측이 AI 쪽으로 쏠렸고, 100장 기준 차이는
+  통계적으로 유의하지 않습니다(p≈0.52). 그래서 앱 기본값은 A안이며, B안은 `vlm_server.py --adapter
+  distill/models/qwen2vl-B-proj/final` 또는 Colab 노트북의 `VARIANT = 'B'`로 씁니다.
 - **Grad-CAM은 믿기 어렵습니다.** 판정 근거를 제대로 짚는 경우가 5장 중 1장꼴이고 테두리에 쏠립니다.
 - **분류기 정확도는 후하게 나왔을 수 있습니다.** 평가 이미지가 분류기 학습에 쓰인 분할과 같은
   곳에서 나왔습니다.
@@ -196,3 +222,8 @@ venv-train\Scripts\python distill\src\train_qlora.py --data distill\src\dataset 
 ## 팀
 
 2026 졸업 프로젝트 · 구교영, 우상목, 이권수, 황규호
+
+## 데이터 출처
+
+- [Tiny-GenImage](https://huggingface.co/datasets/TheKernel01/Tiny-GenImage) (CC BY-NC-SA 4.0) — 2학기 판별 엔진 재학습과 증류 데이터 1,000장
+- [CIFAKE](https://www.kaggle.com/datasets/birdy654/cifake-real-and-ai-generated-synthetic-images) — 1학기 판별 엔진 학습
